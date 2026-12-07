@@ -52,7 +52,7 @@ The prototype's **"warn" status** is realised as a *derived* tier (above), not a
 - **String/number coercion.** `cpu` differs by store (string vs number); `memory` needs a `"used/total"` split; both can be null pre-first-heartbeat. `parseNode` guards all of it.
 - **Trust server `status`.** It's computed at serialization time; don't recompute alive/dead client-side. Only the *warn* refinement is ours.
 - **Edges are not a node's viewers.** An edge pulls each stream from its origin: over WebRTC it registers as an `OriginServer` client, over HLS/DASH it downloads with a `ClusterAuthorization` header (`StatisticsFilter` marks that session as an edge). Only the node card leaves them out (`StatsCollector.getLocalViewers`: `getNumberOfTotalViewersExcludingEdges`, `getTotalViewerCountExcludingEdges`), so a player counts once, on the node serving it. Every other count (app views, DataStore, Prometheus, `system-resources`) still includes edge pulls as before.
-- **Summary totals read the DataStore, not the node sum.** Active streams / Total viewers come from `applications-info`, the same counts as the app views, and stay right with a node on an older server (no heartbeat fields). The node sum should match them within a heartbeat (5s).
+- **Summary totals read the DataStore, not the node sum.** Active streams / Total viewers come from `applications-info` (`appTotals`, shared with the dashboard's Live streams card), the same counts as the app views, and stay right with a node on an older server (no heartbeat fields). The node sum should match them within a heartbeat (5s).
 - **Delete semantics.** Deleting a live node is pointless (re-registers in 5s); if added later, gate it to dead/stale rows.
 
 ## Not in scope → TODO.md

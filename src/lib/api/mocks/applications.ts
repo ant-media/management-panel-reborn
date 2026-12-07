@@ -18,6 +18,9 @@ const apps: MockApp[] = [
 registerMock('GET', '/rest/v2/applications-info', () =>
   apps.map(a => ({ ...a, liveStreamCount: liveCountOf(a.name), viewerCount: viewerCountOf(a.name) })))
 
+// The server's resource history samples this sum as its `live` series.
+export const totalLiveCount = () => apps.reduce((n, a) => n + liveCountOf(a.name), 0)
+
 // /applications/{name}/metrics-history: REAL backend now (StatsCollector in-memory ring,
 // viewers + streams). Mock kept for offline dev (matches the real shape). Health is NOT served
 // (no backend metric yet); the row renders a TODO placeholder for it. Deterministic per app +

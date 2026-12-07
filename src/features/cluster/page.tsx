@@ -12,6 +12,7 @@ import { copyToClipboard } from '@/lib/clipboard'
 import { cn } from '@/lib/utils'
 import { useEnterprise } from '@/contexts/edition-context'
 import { fmtCount } from '@/lib/format'
+import { appTotals } from '@/features/apps/app-totals'
 import { useApplications } from '@/features/apps/use-applications'
 import { useCluster } from './use-cluster'
 import { NodeCard } from './node-card'
@@ -45,13 +46,8 @@ export function ClusterPage() {
     }
   }, [nodes])
 
-  // Stream/viewer totals come from the shared DataStore (applications-info), the numbers the app
-  // views show. Not the node sum: that lags a heartbeat and drops nodes on older servers.
-  // null = not reported, never a fake 0.
-  const totals = useMemo(() => apps ? {
-    streams: apps.reduce((a, app) => a + app.liveStreamCount, 0),
-    viewers: apps.every(app => app.viewerCount != null) ? apps.reduce((a, app) => a + (app.viewerCount ?? 0), 0) : null,
-  } : null, [apps])
+  // Not the node sum: that lags a heartbeat and drops nodes on older servers.
+  const totals = useMemo(() => apps && appTotals(apps), [apps])
 
   // A note is dirty only when the draft differs from the saved value; typing back to
   // the original silently clears it. dirtyIds drives the per-card unsaved dot.
