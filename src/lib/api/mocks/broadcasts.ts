@@ -25,6 +25,7 @@ function seed(app: AppName): Broadcast[] {
         hlsViewerCount: 312, webRTCViewerCount: 57,
         bitrate: 6_500_000, width: 3840, height: 2160,
         speed: 1.0, encoderQueueSize: 3, pendingPacketSize: 1, packetLostRatio: 0.002,
+        mp4Enabled: 1, webMEnabled: 1,
         endPointList: [
           { endpointUrl: 'rtmp://a.rtmp.youtube.com/live2/xxxx-xxxx', endpointServiceId: 'custom-yt01', type: 'generic', status: 'broadcasting' },
           { endpointUrl: 'srt://backup.cdn.example.com:9000', endpointServiceId: 'custom-srt02', type: 'generic', status: 'failed' },
@@ -38,7 +39,7 @@ function seed(app: AppName): Broadcast[] {
         webRTCViewerCount: 23, hlsViewerCount: 41, dashViewerCount: 2,
         bitrate: 2_400_000, width: 1920, height: 1080,
         speed: 1.0, encoderQueueSize: 2, pendingPacketSize: 1, packetLostRatio: 0.001, rttMs: 18, jitterMs: 6,
-        ipAddr: '192.168.1.42',
+        ipAddr: '192.168.1.42', mp4Enabled: 1,
       },
       {
         // Unhealthy: ingest under network stress (loss/rtt/jitter) plus backed-up
@@ -95,11 +96,11 @@ function seed(app: AppName): Broadcast[] {
         ],
       },
       {
-        // Idle camera: the plain Start case.
+        // Idle camera: the plain Start case. Recording armed, so it records once started.
         streamId: 'parking-cam', name: 'Parking Deck', type: 'ipCamera',
         status: 'created', publishType: 'RTSP',
         date: nowMinus(30),
-        ipAddr: '192.168.1.91', username: 'viewer',
+        ipAddr: '192.168.1.91', username: 'viewer', mp4Enabled: 1,
       },
       {
         // Live NDI: Stop fails, as on a real server, which has no NDI stop.
@@ -297,10 +298,13 @@ registerMock('GET', '/:app/rest/v2/broadcasts/:id/metrics-history', ({ params })
 })
 
 // ── DETAIL: recording control (Phase 9) ─────────────────────────────
-registerMock('PUT', '/:app/rest/v2/broadcasts/:id/recording/:status', ({ params }) => {
+// Like the backend: an explicit 1 / -1 override, so a stop sticks even when the app default records.
+registerMock('PUT', '/:app/rest/v2/broadcasts/:id/recording/:status', ({ params, query }) => {
   const b = storeOf(params.app).find(x => x.streamId === params.id)
   if (!b) return { success: false, message: 'Not found' }
-  b.mp4Enabled = params.status === 'true' ? 1 : 0
+  const value = params.status === 'true' ? 1 : -1
+  if (query.recordType === 'webm') b.webMEnabled = value
+  else b.mp4Enabled = value
   return { success: true }
 })
 

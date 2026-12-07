@@ -1,3 +1,5 @@
+import type { AppSettings } from '@/features/apps/use-app-settings'
+
 // Subset of the Java Broadcast model, only fields the UI actually reads.
 // Add more as new tabs need them; don't preemptively model the whole entity.
 
@@ -132,9 +134,14 @@ export const isStartable = (b: Broadcast) =>
 // A VoD record carries no editable definition; every other type does.
 export const isEditable = (b: Broadcast) => b.type !== 'VoD'
 
-// Effective recording state: the per-stream override (1 = on, -1 = off, 0/absent =
-// app default) layered over the app's muxer setting. Shared by the row menu + drawer.
-export const recordingOn = (override: number | undefined, appDefault: unknown): boolean =>
-  override === 1 || (override !== -1 && Boolean(appDefault))
+// Effective recording per format: the per-stream override (1 = on, -1 = off, 0/absent =
+// app default) layered over the app's muxer setting. Community never records WebM.
+export function recordingOf(b: Broadcast | null | undefined, settings: AppSettings | null | undefined, community: boolean) {
+  const on = (override: number | undefined, appDefault: unknown) => override === 1 || (override !== -1 && Boolean(appDefault))
+  return {
+    mp4: on(b?.mp4Enabled, settings?.mp4MuxingEnabled),
+    webm: !community && on(b?.webMEnabled, settings?.webMMuxingEnabled),
+  }
+}
 
 export const displayName = (b: Broadcast) => b.name?.trim() || b.streamId

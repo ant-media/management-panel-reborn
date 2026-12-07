@@ -35,6 +35,7 @@ type Props = {
   hasPreview: boolean
   onRowClick?: (b: Broadcast) => void
   buildRowMenu: (b: Broadcast) => MenuItem[]
+  recordingOf: (b: Broadcast) => { mp4: boolean; webm: boolean }
   onAction: (b: Broadcast, action: StreamAction) => void
   onPlay: (b: Broadcast) => void
   // A mutation is in flight: gate the action buttons so rapid clicks don't fan out.
@@ -49,7 +50,7 @@ export function StreamsTable({
   appName, broadcasts, isLoading,
   selected, onToggle, onToggleAll,
   sortKey, sortDir, onSort,
-  hasPreview, onRowClick, buildRowMenu, onAction, onPlay,
+  hasPreview, onRowClick, buildRowMenu, recordingOf, onAction, onPlay,
   busy = false, compact = false, activeId = null,
 }: Props) {
   const allSelected = broadcasts != null && broadcasts.length > 0 && broadcasts.every(b => selected.has(b.streamId))
@@ -90,6 +91,7 @@ export function StreamsTable({
               onToggle={range => onToggle(b.streamId, range)}
               onRowClick={onRowClick ? () => onRowClick(b) : undefined}
               menu={buildRowMenu(b)}
+              recording={recordingOf(b)}
               onAction={action => onAction(b, action)}
               onPlay={() => onPlay(b)}
             />
@@ -115,7 +117,7 @@ export function StreamsTable({
 }
 
 function Row({
-  appName, broadcast, selected, active, compact, hasPreview, busy, onToggle, onRowClick, menu, onAction, onPlay,
+  appName, broadcast, selected, active, compact, hasPreview, busy, onToggle, onRowClick, menu, recording, onAction, onPlay,
 }: {
   appName: string
   broadcast: Broadcast
@@ -127,6 +129,7 @@ function Row({
   onToggle: (range: boolean) => void
   onRowClick?: () => void
   menu: MenuItem[]
+  recording: { mp4: boolean; webm: boolean }
   onAction: (action: StreamAction) => void
   onPlay: () => void
 }) {
@@ -135,6 +138,8 @@ function Row({
   const viewers = totalViewers(broadcast)
   const name = displayName(broadcast)
   const action = streamAction(broadcast)
+  // Only an on-air stream is actually being written; an offline one is just armed (the drawer shows that).
+  const recFormats = onAir ? [recording.mp4 && 'MP4', recording.webm && 'WebM'].filter(Boolean) : []
 
   return (
     <tr
@@ -192,6 +197,14 @@ function Row({
       <td className="px-3 py-2">
         <div className="flex items-center gap-1.5 flex-wrap">
           <StreamStatus broadcast={broadcast} />
+          {/* Outlined, in LIVE's tally type: a filled red pill here would read as the Error badge. */}
+          {recFormats.length > 0 && (
+            <Tooltip content={`Recording ${recFormats.join(' and ')}`} delay={0} focusable={false}>
+              <span className="inline-flex items-center gap-1 h-5 px-1.5 rounded-[4px] ring-1 ring-inset ring-[var(--accent-border)] text-[var(--live)] text-[10px] font-mono font-medium tracking-wider">
+                <span className="size-1.5 rounded-full bg-[var(--live)]" />REC
+              </span>
+            </Tooltip>
+          )}
         </div>
         {/* Encoding speed sits under the badge for active streams (1.00x = realtime).
             speed > 0 hides the meaningless 0 reported for WebRTC / just-started ingest. */}

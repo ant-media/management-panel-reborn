@@ -13,7 +13,7 @@ import { StreamStatus } from '../stream-status'
 import { Thumb } from '../thumb'
 import { type StreamAction } from '../stream-actions'
 import { useStreamDetail } from '../use-stream-detail'
-import { displayName, isLive, recordingOn, type Broadcast } from '../types'
+import { displayName, isLive, recordingOf, type Broadcast } from '../types'
 import { StreamActionBar } from './action-bar'
 import { Metrics, type MetricKey } from './metrics'
 import { RecordingSection } from './recording'
@@ -64,8 +64,7 @@ export function StreamDetailDrawer({
   }, [overlay])
 
   const live = isLive(broadcast?.status)
-  const mp4On = recordingOn(broadcast?.mp4Enabled, settings?.mp4MuxingEnabled)
-  const webmOn = !community && recordingOn(broadcast?.webMEnabled, settings?.webMMuxingEnabled)  // Community never records WebM
+  const { mp4: mp4On, webm: webmOn } = recordingOf(broadcast, settings, community)
   const endpoints = broadcast?.endPointList ?? []
   const forwarding = endpoints.filter(e => e.status === 'broadcasting').length
 

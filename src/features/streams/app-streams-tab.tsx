@@ -35,7 +35,7 @@ import { StreamDetailDrawer } from './drawer/drawer'
 import { type MetricKey } from './drawer/metrics'
 import { StreamsTable } from './streams-table'
 import { StreamsToolbar } from './streams-toolbar'
-import { displayName, isEditable, isLive, recordingOn, type Broadcast } from './types'
+import { displayName, isEditable, isLive, recordingOf, type Broadcast } from './types'
 import { embedSnippet, playPageUrl, rtmpIngestUrl } from './url-builder'
 import { useBroadcastActions } from './use-broadcast-actions'
 import { useBroadcasts, type SortDir, type SortKey } from './use-broadcasts'
@@ -214,8 +214,7 @@ export function AppStreamsTab({ appName, onOpenStream, onGoToSettings }: Props) 
     const playInTab = (playOrder: 'webrtc' | 'hls') =>
       window.open(playPageUrl(appName, b.streamId, { playOrder }), '_blank', 'noopener')
 
-    const mp4On = recordingOn(b.mp4Enabled, settings?.mp4MuxingEnabled)
-    const webmOn = !community && recordingOn(b.webMEnabled, settings?.webMMuxingEnabled)  // Community never records WebM
+    const { mp4: mp4On, webm: webmOn } = recordingOf(b, settings, community)
     const recLabel = (on: boolean, kind: string) =>
       `${live ? (on ? 'Stop' : 'Start') : (on ? 'Disable' : 'Enable')} ${kind} Recording`
     // Red record dot while that mux type is on, gray otherwise (matches the menu's default icon tint).
@@ -334,6 +333,7 @@ export function AppStreamsTab({ appName, onOpenStream, onGoToSettings }: Props) 
                 hasPreview={hasPreview}
                 onRowClick={openStream}
                 buildRowMenu={buildRowMenu}
+                recordingOf={b => recordingOf(b, settings, community)}
                 onAction={runAction}
                 onPlay={setPlaying}
                 busy={actionBusy}

@@ -47,7 +47,13 @@ focus-into-panel apply to both.
   branch on type/status at a call site; extend the resolver. Truth table: *Start and stop* below.
 - **Recording mutates through `recordStream`** (same file), shared by the drawer section and the ⋯
   menu: the encoder guard (H.264 for MP4, VP8 for WebM) and the wording live there once. The caller
-  owns its busy flag and decides what to refresh.
+  owns its busy flag and decides what to refresh. The state reads through `recordingOf` (`types.ts`:
+  per-stream override over the app default, no WebM on Community), shared by the drawer, the menu
+  and the row.
+- **The row shows a `REC` tally beside the status badge** while an on-air stream records; the
+  tooltip names the formats. An offline stream with recording armed shows nothing in the row, only
+  in the drawer. It sits in Status, not beside LIVE, because the name cell is width-capped and a
+  second chip there truncates the name, worst in compact mode.
 
 Status is the shared 5-state health model (Healthy / Unhealthy / Preparing / Offline / Error; dot
 = liveness, ping = on air, breathing = connecting, background = severity, verdict in `health.ts`).
