@@ -1,6 +1,7 @@
 import { registerMock } from '@/lib/api'
 import type { Licence } from '@/lib/api/endpoints'
 import { MOCK_COMMUNITY } from './server'
+import { totalLiveCount } from './applications'
 
 const GB = 1024 ** 3
 const startedAt = Date.now() - 4 * 3600_000 + Math.floor(Math.random() * 3600_000)
@@ -121,7 +122,8 @@ registerMock('GET', '/rest/v2/system-resources', () => {
 
 // /system-resources/history (REAL): the server serves cpu/mem/disk/heap/db/live + netOut/netIn
 // from an in-memory ring (StatsCollector). netOut/netIn are physical-NIC throughput (host-only).
-// Mock kept for offline dev: random-walks one sample per poll, ships pre-filled.
+// Mock kept for offline dev: random-walks one sample per poll, ships pre-filled. `live` is the
+// apps' live count like on the server, so it agrees with applications-info.
 const HISTORY_CAP = 60
 
 type Walker = { v: number; lo: number; hi: number; step: number; whole?: boolean }
@@ -131,20 +133,24 @@ const walkers: Record<string, Walker> = {
   disk: { v: 60, lo: 58, hi: 63, step: 0.4 },
   heap: { v: 50, lo: 28, hi: 74, step: 5 },
   db:   { v: 8,  lo: 2,  hi: 18, step: 2.5, whole: true },
-  live: { v: 3,  lo: 0,  hi: 6,  step: 1.2, whole: true },
   netOut: { v: 95, lo: 40, hi: 180, step: 18 },
   netIn:  { v: 38, lo: 10, hi: 90,  step: 9 },
 }
 
-const history: Record<string, number[]> = Object.fromEntries(Object.keys(walkers).map(k => [k, []]))
+const history: Record<string, number[]> = Object.fromEntries([...Object.keys(walkers), 'live'].map(k => [k, []]))
+
+function push(k: string, v: number) {
+  history[k].push(v)
+  if (history[k].length > HISTORY_CAP) history[k].shift()
+}
 
 function advance() {
   for (const k in walkers) {
     const w = walkers[k]
     w.v = Math.max(w.lo, Math.min(w.hi, w.v + (Math.random() * 2 - 1) * w.step))
-    history[k].push(w.whole ? Math.round(w.v) : Math.round(w.v * 10) / 10)
-    if (history[k].length > HISTORY_CAP) history[k].shift()
+    push(k, w.whole ? Math.round(w.v) : Math.round(w.v * 10) / 10)
   }
+  push('live', totalLiveCount())
 }
 for (let i = 0; i < HISTORY_CAP; i++) advance()
 

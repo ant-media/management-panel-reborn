@@ -38,12 +38,12 @@ Verified against a live **Enterprise 4.0.0-SNAPSHOT** server + the Java source (
 
 ### Server stats & ops  (`RestServiceV2`)
 - `GET /system-resources`: the umbrella firehose (CPU + JVM + system/native mem + filesystem + GPU + db query time + live counts + uptime + `license`). The dashboard polls this one, not the per-metric endpoints. Shape: appendix below.
-- `GET /system-resources/history` → `Record<HistoryKey, number[]>`: **real** (`StatsCollector` in-memory ring, sampled every `server.metrics_history_sample_period_ms`=5s, capped at `server.metrics_history_size`=60). Keys: `cpu` `mem` `disk` `heap` (0-100), `db` (ms), `live` (stream count), `netOut`/`netIn` (Mbps, physical-NIC throughput; host-only, zero in containers); arrays oldest→newest, local node only. Older servers 404 it.
+- `GET /system-resources/history` → `Record<HistoryKey, number[]>`: **real** (`StatsCollector` in-memory ring, sampled every `server.metrics_history_sample_period_ms`=5s, capped at `server.metrics_history_size`=60). Keys: `cpu` `mem` `disk` `heap` (0-100), `db` (ms), `live` (stream count), `netOut`/`netIn` (Mbps, physical-NIC throughput; host-only, zero in containers); arrays oldest→newest, local node only except `live`. `live` is the sum of the per-app samples below (DataStore active broadcasts, so cluster-wide, matching `applications-info`); it falls back to this node's ingest count while the per-app sampler is off, and is node-local on servers older than that change. Older servers 404 it.
 - `GET /applications/{name}/metrics-history` → `{ viewers: number[]; streams: number[] }`: **real** (`StatsCollector` per-app in-memory ring, sampled every `server.app_metrics_history_sample_period_ms`=15s, capped at `server.app_metrics_history_size`=2880 ≈ 12h). `viewers` = WebRTC+HLS+DASH summed over the app's broadcasts (cluster-wide via the shared DataStore; **requires `writeStatsToDatastore`**=default-on, else 0), `streams` = active broadcast count. Arrays oldest→newest; an app scope start seeds a zero, so a live app is never empty. No `health` (placeholder in UI). Older servers 404 it.
 - Per-metric subsets: `GET /cpu-status` · `/system-memory-status` · `/jvm-memory-status` · `/file-system-status` · `/system-status` · `/live-clients-size` · `/server-time`
 - `GET /gpu-status` → `GpuInfo[]`: **real** (`StatsCollector`), also embedded as `system-resources.gpuUsageInfo` (what the dashboard reads). Per device: `{ index, deviceName, gpuUtilization, memoryUtilization, encoderUtilization, decoderUtilization, memoryTotal, memoryUsed, memoryFree }`; util 0-100 ints, memory bytes, **no temperature**. `[]` on community / no NVIDIA GPU.
 - `GET /version` → `{ versionName, versionType, buildNumber }`
-- `GET /applications-info` → `{ name, liveStreamCount, vodCount, storage }[]`
+- `GET /applications-info` → `{ name, liveStreamCount, viewerCount, vodCount, storage }[]`. Both counts read the app's DataStore, so in a cluster they are **cluster-wide** (the cluster page's totals). `viewerCount` = WebRTC+HLS+DASH over broadcasting streams, needs `writeStatsToDatastore`; absent on servers older than the field.
 - **Ops** *(catalog, not in layer):* `GET /thread-dump` · `/thread-dump-json` · `/threads` · `/heap-dump` · `/liveness` · `POST /system/gc` · `GET /shutdown-proper-status` · `GET /shutdown-properly`
 
 ### Applications  (`RestServiceV2`)
@@ -83,7 +83,7 @@ Verified against a live **Enterprise 4.0.0-SNAPSHOT** server + the Java source (
 - `GET /cluster/node-count` → `{ number }` · `GET /cluster/nodes/{offset}/{size}` → `ClusterNode[]`; **both 500 on standalone.**
 - `DELETE /cluster/node/{id}` → `Result`. A live node re-registers within 5s; only meaningful for stale rows. *Catalog, not wired.*
 - `PUT /cluster/node/{id}/note?note=…` (note as a query param) → `Result`. Persists an admin note on the node; empty string clears it, **max 500 chars** (trimmed). Field-scoped write, so it **survives the 5s heartbeat and node restart**; node id from the path, nothing else about the node is mutable here; unknown id → `Result{success:false}` (no phantom row). *Unit tests are open; see [TODO.md](TODO.md). Design: [features/backend-analytics.md](features/backend-analytics.md).*
-- `ClusterNode`: `{ id, ip, lastUpdateTime, memory:"usedMB/totalMB", cpu:0-100 (string|number), dbQueryAveargeTimeMs (note spelling), note (admin-set; may be null/absent), status:"alive"|"dead" }`. `cpu` parse defensively; `status` is binary (dead = no heartbeat >20s; period 5s). Client derives a finer warn tier.
+- `ClusterNode`: `{ id, ip, lastUpdateTime, memory:"usedMB/totalMB", cpu:0-100 (string|number), dbQueryAveargeTimeMs (note spelling), streams, viewers, gpu, gpuModel (heartbeat load: streams ingested on the node, players it serves WebRTC+HLS+DASH without origin-to-edge links, 0-100 GPU util averaged over its GPUs + NVML model name, gpu fields null without a GPU; all null/absent from older nodes), note (admin-set; may be null/absent), status:"alive"|"dead" }`. `cpu` parse defensively; `status` is binary (dead = no heartbeat >20s; period 5s). Client derives a finer warn tier.
 
 ### Support  (`SupportRestService`, auth-exempt)
 - `POST /support/request` (body `SupportRequest`) → `Result`
@@ -193,7 +193,6 @@ The panel mocks these today; each is a backend task. The mock is the swap point:
 | `GET /ssl-settings` (cert read-back) | - (write-only) | cert introspection (subject/issuer/expiry/SAN); no ACME API today |
 | User MFA / last-login / manual unblock | - | `User` model + endpoints (`…/blocked` is read-only) |
 | App-JWT mint for admin | client-side mint from `jwtSecretKey` | Java endpoint that mints an app token for the authed admin (secret stays server-side) |
-| Cluster per-node streams/viewers/GPU | optional `RawClusterNode` fields in `mocks/cluster.ts` | grow the `ClusterNode` heartbeat to report them |
 | Per-node log proxy | - (not surfaced) | proxy to fetch node X's `/log-file` through the panel origin (fills the `LogSource` seam) |
 | Server-wide persistent event log | - | query API over connect/disconnect events (Phase 15; `connection-events` is the per-stream building block) |
 | Cluster origin/edge topology | - | which node is origin per stream + edge viewer counts (Phase 19, next priority) |
@@ -246,7 +245,7 @@ list at the top of this file.
 { licenceId: string, startDate: string, endDate: string, type: string, licenceCount: string, owner: string, status: string, hourUsed: string }
 // applications  /  applications-info
 { applications: string[] }
-[{ name: string, liveStreamCount: number, vodCount: number, storage: number }]
+[{ name: string, liveStreamCount: number, viewerCount?: number, vodCount: number, storage: number }]
 // user-list  (array of)
 { email: string, userType: "ADMIN"|"USER"|"READ_ONLY", scope: string, appNameUserType: Record<string,string>, firstName: string|null, lastName: string|null, fullName: string|null, picture: string|null }
 // server-settings  (whole-POJO re-POST invariant holds, see RISKS.md)

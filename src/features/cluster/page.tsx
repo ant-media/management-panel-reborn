@@ -12,6 +12,8 @@ import { copyToClipboard } from '@/lib/clipboard'
 import { cn } from '@/lib/utils'
 import { useEnterprise } from '@/contexts/edition-context'
 import { fmtCount } from '@/lib/format'
+import { appTotals } from '@/features/apps/app-totals'
+import { useApplications } from '@/features/apps/use-applications'
 import { useCluster } from './use-cluster'
 import { NodeCard } from './node-card'
 
@@ -21,6 +23,7 @@ const mean = (xs: number[]) => (xs.length ? Math.round(xs.reduce((a, b) => a + b
 export function ClusterPage() {
   const { inCluster, nodes, error, isLoading, isFetching, refresh, saveNote } = useCluster()
   const community = useEnterprise() === false
+  const { apps } = useApplications()
   const { toast, flash, dismiss } = useToast()
 
   const [noteEdits, setNoteEdits] = useState<Record<string, string>>({})
@@ -40,10 +43,11 @@ export function ClusterPage() {
       avgGpu: gpu.length ? mean(gpu.map(n => n.gpuPct as number)) : null,
       gpuNodes: gpu.length,
       aliveNodes: alive.length,
-      streams: alive.reduce((a, n) => a + (n.streams ?? 0), 0),
-      viewers: alive.reduce((a, n) => a + (n.viewers ?? 0), 0),
     }
   }, [nodes])
+
+  // Not the node sum: that lags a heartbeat and drops nodes on older servers.
+  const totals = useMemo(() => apps && appTotals(apps), [apps])
 
   // A note is dirty only when the draft differs from the saved value; typing back to
   // the original silently clears it. dirtyIds drives the per-card unsaved dot.
@@ -122,8 +126,8 @@ export function ClusterPage() {
             {summary.avgGpu != null && (
               <SummaryStat icon="gpu" label="Avg GPU" value={`${summary.avgGpu}%`} tone={valueTone(summary.avgGpu)} sub={`${summary.gpuNodes} of ${summary.aliveNodes} nodes`} />
             )}
-            <SummaryStat icon="rss" label="Active streams" value={String(summary.streams)} />
-            <SummaryStat icon="users" label="Total viewers" value={fmtCount(summary.viewers)} />
+            <SummaryStat icon="rss" label="Active streams" value={totals ? String(totals.streams) : '-'} />
+            <SummaryStat icon="users" label="Total viewers" value={totals?.viewers != null ? fmtCount(totals.viewers) : '-'} />
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">

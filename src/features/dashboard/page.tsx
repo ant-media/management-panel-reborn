@@ -6,6 +6,7 @@ import { Page } from '@/components/shared/page'
 import { Pill } from '@/components/shared/pill'
 import { threshColor } from '@/components/shared/ring'
 import { NewAppModal } from '@/features/apps/new-app-modal'
+import { appTotals } from '@/features/apps/app-totals'
 import { useApplications } from '@/features/apps/use-applications'
 import { useCluster } from '@/features/cluster/use-cluster'
 import { useLicence } from '@/features/server-settings/use-licence'
@@ -21,11 +22,12 @@ import { useDashboardData, type DashboardData, type DashboardMetrics } from './u
 type OpenKey = 'cpu' | 'db' | 'live' | 'disk' | 'memory' | 'bandwidth'
 const TIER1_KEYS: OpenKey[] = ['cpu', 'db', 'live']
 type Capacity = { usedBytes: number; totalBytes: number; freeBytes: number }
+type Live = { streams: number; viewers: number | null }
 
 export function DashboardPage() {
   const { metrics, history, network, version, error, isLoading, refresh } = useDashboardData()
   const { apps, isLoading: appsLoading, refresh: refreshApps } = useApplications()
-  const { inCluster, nodes } = useCluster()
+  const { inCluster, nodes, isLoading: clusterLoading } = useCluster()
   const navigate = useNavigate()
   const [openKey, setOpenKey] = useState<OpenKey | null>(null)
   // Last-opened card per tier, retained after close so the collapse can animate the
@@ -35,11 +37,19 @@ export function DashboardPage() {
   const [newAppOpen, setNewAppOpen] = useState(false)
 
   const net = { out: network?.outboundMbps ?? 0, in: network?.inboundMbps ?? 0, link: network?.uplinkMbps ?? 0 }
+  // Streams from applications-info: the Applications card's and cluster page's numbers, cluster-wide.
+  // Viewers too in a cluster; standalone keeps its own players, exact even with writeStatsToDatastore off.
+  // '-' until cluster mode is known, so a cluster never flashes this node's count first.
+  const totals = apps && appTotals(apps)
+  const live: Live | null = totals && !clusterLoading ? {
+    streams: totals.streams,
+    viewers: inCluster ? totals.viewers ?? metrics.localViewers : metrics.localViewers,
+  } : null
   const tier1Open = openKey != null && TIER1_KEYS.includes(openKey)
   const tier2Open = openKey != null && !tier1Open
   // Panels render from the retained key (live data), so they stay populated while collapsing.
-  const tier1Detail = shownTier1Key ? historyPanel(shownTier1Key, metrics, history, net) : null
-  const tier2Detail = shownTier2Key ? historyPanel(shownTier2Key, metrics, history, net) : null
+  const tier1Detail = shownTier1Key ? historyPanel(shownTier1Key, metrics, live, history, net) : null
+  const tier2Detail = shownTier2Key ? historyPanel(shownTier2Key, metrics, live, history, net) : null
   const toggle = (k: OpenKey) => {
     if (openKey === k) { setOpenKey(null); return } // close, keep the retained key so it animates out
     if (TIER1_KEYS.includes(k)) setShownTier1Key(k)
@@ -81,9 +91,9 @@ export function DashboardPage() {
         <StatCard
           icon="video"
           label="Live streams"
-          value={metrics.live ? metrics.live.streams : '-'}
-          sub={metrics.live ? `${fmtCount(metrics.live.viewers)} viewers · ${metrics.live.webrtc} WebRTC · ${metrics.live.hls} HLS` : '-'}
-          pill={(metrics.live?.streams ?? 0) > 0 ? <Pill tone="live" dot>live</Pill> : null}
+          value={live ? live.streams : '-'}
+          sub={live?.viewers != null ? `${fmtCount(live.viewers)} viewers` : '-'}
+          pill={(live?.streams ?? 0) > 0 ? <Pill tone="live" dot>live</Pill> : null}
           series={history.live}
           open={openKey === 'live'} onClick={() => toggle('live')}
         />
@@ -168,6 +178,7 @@ function fmtNumber(v: number | null | undefined, digits = 0): number | string {
 function historyPanel(
   key: OpenKey,
   m: DashboardMetrics,
+  live: Live | null,
   history: DashboardData['history'],
   net: { out: number; in: number; link: number },
 ): Omit<HistoryPanelProps, 'onClose'> {
@@ -197,8 +208,8 @@ function historyPanel(
     return {
       icon: 'video',
       title: 'Live streams',
-      hint: m.live ? `${fmtCount(m.live.viewers)} viewers · ${m.live.webrtc} WebRTC · ${m.live.hls} HLS` : '-',
-      current: m.live ? String(m.live.streams) : '-',
+      hint: live?.viewers != null ? `${fmtCount(live.viewers)} viewers` : '-',
+      current: live ? String(live.streams) : '-',
       yFormat: v => String(Math.round(v)),
       series: [{ data: history.live, color: 'var(--accent)' }],
     }

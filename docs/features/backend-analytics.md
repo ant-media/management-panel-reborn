@@ -19,9 +19,12 @@ Wire contracts: [API.md](../API.md). Open tests: [TODO.md](../TODO.md).
   GPU/nvml are untouched) sampling six metrics into an in-memory
   `ConcurrentLinkedQueue<ResourceSample>` ring: `cpu` (rolling `cpuLoad`), `mem`/`disk`/`heap`
   (in-use % via the same `SystemUtils` calls `/system-resources` uses), `db`
-  (`getDBQueryAverageTimeMs()`), `live` (summed `MuxAdaptor` counts).
+  (`getDBQueryAverageTimeMs()`), `live` (the live streams of the last per-app sample, summed; cluster-wide,
+  so it matches `applications-info`. Summed `MuxAdaptor` counts while the per-app sampler is off).
+  `live` reuses the per-app sampler's DataStore reads through a volatile total, so this sampler still
+  does no DB read; the per-app sampler counts `APPLICATION` scopes only (a room scope shares its app's store).
 - Config: `server.metrics_history_sample_period_ms` (5000) + `server.metrics_history_size` (60).
-- Local node only; in-memory (lost on restart).
+- Local node only except `live`; in-memory (lost on restart).
 - This sampler touches only in-memory state, so it is safe unwrapped on the event loop
   (unlike the per-app sampler below).
 

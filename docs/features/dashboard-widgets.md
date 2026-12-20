@@ -15,6 +15,11 @@ shape; hooks just poll. See ARCHITECTURE.md *Placeholder data*.
 > `HistoryPanel` as the Tier-2 meters, one open at a time, rendered under the Tier-1 row.
 > Same idiom as the stream-detail drawer.
 >
+> **Live streams card** reads `applications-info` through `appTotals`, the same numbers as the Applications card
+> and the cluster page (cluster-wide). Viewers: `viewerCount` summed in a cluster; standalone keeps the
+> `/system-resources` local players, which stay exact with `writeStatsToDatastore` off. No per-protocol split
+> (`applications-info` carries a total only). The sparkline is the history `live` series, cluster-wide too.
+>
 > Tier-2 layout: three meters, **Disk** (single ring), **Memory** (dual-ring: system RAM outer · JVM heap inner), **Network** (dual-ring: egress outer · ingress inner, auto-scaled per ring). All three are real (Network is host-only; see §1).
 
 ## 1. Network bandwidth (Tier-2 dual-ring + history): ✅ REAL (host-only)
@@ -50,7 +55,7 @@ shape; hooks just poll. See ARCHITECTURE.md *Placeholder data*.
   time-series, so current-value **meters** stand in (consistent with the cluster page's NodeCard).
 - **TODO to restore sparklines:** a cluster per-node metric-history store/endpoint (the heartbeat carries
   only the latest sample). Same shape as `system-resources/history`, but keyed by node id.
-  Also note per-node streams/viewers/GPU are mock-projected (see API.md "does NOT exist yet"); node **notes** are real (`PUT /cluster/node/{id}/note`).
+  Per-node GPU, streams and viewers are real heartbeat fields ([cluster.md](cluster.md)); node **notes** are real (`PUT /cluster/node/{id}/note`).
 
 ## 4. Applications drilldown (expandable rows): ✅ REAL (viewers + streams)
 
