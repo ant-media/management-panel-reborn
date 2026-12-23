@@ -10,7 +10,7 @@ Living doc for cross-cutting structure. Add sections as patterns solidify.
 
 Every network call flows through the same stack, top to bottom. The point of the
 split is that **components never touch `fetch`**, so the day polling swaps to
-SSE (TODO.md V2), or mocks flip to a real server, nothing above the transport
+SSE (BACKLOG.md), or mocks flip to a real server, nothing above the transport
 line changes.
 
 ```
@@ -139,7 +139,12 @@ deleted row vanishes immediately instead of reappearing until the next poll.
 The second owner is the licence: `LicenceProvider` (`src/features/server-settings/use-licence.tsx`,
 also mounted in `ProtectedLayout`) owns the poll of `last-licence-status`, the `status` → tone/label
 mapping, and `recheck(key)`. The topbar pill, the dashboard header pill, the Server Settings badge
-and the warning dialog all read it.
+and the warning dialog all read it. A bad licence re-raises the dialog on page changes, at most once
+a minute.
+
+The third is the edition: `EditionProvider` (`src/contexts/edition-context.tsx`) asks
+`enterprise-edition` once, and `useEnterprise()` is `false` only when the server answered Community.
+In flight, failed or malformed reads as Enterprise, so a lost probe never locks a paying user out.
 
 The rule when a new widget needs data: check whether a provider/hook already owns it before
 adding a poll. A second `useApi` poll for the same data means duplicate traffic and two copies
@@ -231,14 +236,12 @@ every control type, and both jump-and-scroll to the row via its `data-field` anc
 Three kinds of check feed it, worst-first: the declarative shorthands `required` / `strictLen`
 (errors), then `rules` (a `when(draft, ctx)` predicate, so a field can depend on any other field
 or on server context like the edition probe), then the soft `minLen` (warning). Nothing is
-evaluated while `showWhen` hides the field, so a status can never point at an unreachable row.
-`ctx.enterprise` is `null` until `GET /enterprise-edition` answers; rules must read unknown as
-"stay quiet" rather than guess.
+evaluated while `showWhen` hides the field or while it is locked on Community (`enterprise: true`),
+so a status can never point at a row the user can't reach or change. `ctx.enterprise` is
+`useEnterprise()`, so an unknown edition reads as Enterprise.
 
 Rules that generalise get a named factory at the top of `settings-schema.ts`, next to `on(key)`.
-`requiresEnterprise(key)` is the first: it warns when `key` is switched on against a Community
-build. Compose them into a field's `rules`; first match wins, so put the most fundamental cause
-first (edition before configuration).
+Compose them into a field's `rules`; first match wins, so put the most fundamental cause first.
 
 ### Request bodies: JSON + multipart
 

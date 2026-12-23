@@ -13,8 +13,10 @@ import { useViewportWidth } from '@/lib/use-viewport-width'
 import { useRangeSelection } from '@/lib/use-range-selection'
 import { useToast } from '@/lib/use-toast'
 import { useSidebar } from '@/contexts/sidebar-context'
+import { useEnterprise } from '@/contexts/edition-context'
 import { copyToClipboard } from '@/lib/clipboard'
 import { ToastBanner } from '@/components/shared/toast'
+import { EnterpriseNote } from '@/components/shared/enterprise'
 import { LoadErrorBanner } from '@/components/shared/load-error-banner'
 import { Pagination } from '@/components/shared/pagination'
 import { DEFAULT_PAGE_SIZE, type PageSize } from '@/lib/page-size'
@@ -33,7 +35,7 @@ import { StreamDetailDrawer } from './drawer/drawer'
 import { type MetricKey } from './drawer/metrics'
 import { StreamsTable } from './streams-table'
 import { StreamsToolbar } from './streams-toolbar'
-import { displayName, isEditable, isLive, recordingOn, type Broadcast } from './types'
+import { displayName, isEditable, isLive, recordingOf, type Broadcast } from './types'
 import { embedSnippet, playPageUrl, rtmpIngestUrl } from './url-builder'
 import { useBroadcastActions } from './use-broadcast-actions'
 import { useBroadcasts, type SortDir, type SortKey } from './use-broadcasts'
@@ -85,6 +87,7 @@ export function AppStreamsTab({ appName, onOpenStream, onGoToSettings }: Props) 
   const splitOpen = Boolean(detailId) && !isNarrow
 
   const { collapsed: sidebarCollapsed, setCollapsed: setSidebarCollapsed } = useSidebar()
+  const community = useEnterprise() === false
 
   // Drive the docked layout off the (stable) viewport width, modelling the sidebar
   // and dock explicitly, rather than measuring the table row directly: the row
@@ -130,13 +133,14 @@ export function AppStreamsTab({ appName, onOpenStream, onGoToSettings }: Props) 
     else setDetailId(b.streamId)
   }, [onOpenStream])
 
-  // Per-app settings drive whether thumbnails should attempt to load.
+  // Per-app settings drive whether thumbnails should attempt to load. Community never writes previews.
   const { data: settings } = useAppSettings(appName)
-  const hasPreview = Boolean(settings?.generatePreview)
+  const hasPreview = !community && Boolean(settings?.generatePreview)
   // Loaded settings + preview off → nudge once per app; dismissed apps are remembered
   // browser-side (a list of app names), so each app gets its own first-time notice.
+  // Never on Community: previews can't work there and the setting is locked.
   const [previewDismissedApps, setPreviewDismissedApps] = useStoredState<string[]>('streams_preview_notice_dismissed_apps', [])
-  const showPreviewNotice = Boolean(settings) && !hasPreview && !previewDismissedApps.includes(appName)
+  const showPreviewNotice = Boolean(settings) && !community && !hasPreview && !previewDismissedApps.includes(appName)
   const dismissPreviewNotice = () => setPreviewDismissedApps(prev => (prev.includes(appName) ? prev : [...prev, appName]))
 
   const { broadcasts, total, activeLive, error, isLoading, refresh } = useBroadcasts(appName, {
@@ -210,8 +214,7 @@ export function AppStreamsTab({ appName, onOpenStream, onGoToSettings }: Props) 
     const playInTab = (playOrder: 'webrtc' | 'hls') =>
       window.open(playPageUrl(appName, b.streamId, { playOrder }), '_blank', 'noopener')
 
-    const mp4On = recordingOn(b.mp4Enabled, settings?.mp4MuxingEnabled)
-    const webmOn = recordingOn(b.webMEnabled, settings?.webMMuxingEnabled)
+    const { mp4: mp4On, webm: webmOn } = recordingOf(b, settings, community)
     const recLabel = (on: boolean, kind: string) =>
       `${live ? (on ? 'Stop' : 'Start') : (on ? 'Disable' : 'Enable')} ${kind} Recording`
     // Red record dot while that mux type is on, gray otherwise (matches the menu's default icon tint).
@@ -237,14 +240,14 @@ export function AppStreamsTab({ appName, onOpenStream, onGoToSettings }: Props) 
       'sep',
       { icon: 'code', label: 'Copy Embed Code',                onClick: () => cp('embed code',  embedSnippet(appName, b.streamId)) },
       { icon: 'copy', label: 'Copy Publish URL', hint: 'rtmp', onClick: () => cp('publish URL', rtmpIngestUrl(appName, b.streamId)) },
-      { icon: 'play', label: 'Play', children: [
+      { icon: 'play', label: 'Play', note: community && <EnterpriseNote>WebRTC playback needs Enterprise.</EnterpriseNote>, children: [
         { icon: 'maximize', label: 'Play Embedded Player', onClick: () => setPlaying(b) },
-        { icon: 'video',    label: 'Play With WebRTC',     onClick: () => playInTab('webrtc') },
+        { icon: 'video',    label: 'Play With WebRTC',     disabled: community, onClick: () => playInTab('webrtc') },
         { icon: 'play',     label: 'Play With HLS',        onClick: () => playInTab('hls') },
       ] },
-      { icon: 'record', label: 'Recording', children: [
+      { icon: 'record', label: 'Recording', note: community && <EnterpriseNote>WebM recording needs Enterprise.</EnterpriseNote>, children: [
         { label: recItemLabel(mp4On, 'MP4'),   onClick: () => void setRecording(!mp4On, 'mp4') },
-        { label: recItemLabel(webmOn, 'WebM'), onClick: () => void setRecording(!webmOn, 'webm') },
+        { label: recItemLabel(webmOn, 'WebM'), disabled: community, onClick: () => void setRecording(!webmOn, 'webm') },
       ] },
       { icon: 'more-h', label: 'Other', children: [
         { icon: 'rss', label: 'Restream Endpoints', onClick: () => setEndpointsTarget(b) },
@@ -252,7 +255,7 @@ export function AppStreamsTab({ appName, onOpenStream, onGoToSettings }: Props) 
       'sep',
       { icon: 'trash', label: 'Delete Broadcast', danger: true, onClick: () => setPendingDelete([b.streamId]) },
     ]
-  }, [appName, flash, actions, refresh, settings, runAction])
+  }, [appName, flash, actions, refresh, settings, runAction, community])
 
   const closeDetail = useCallback(() => setDetailId(null), [])
 
@@ -330,6 +333,7 @@ export function AppStreamsTab({ appName, onOpenStream, onGoToSettings }: Props) 
                 hasPreview={hasPreview}
                 onRowClick={openStream}
                 buildRowMenu={buildRowMenu}
+                recordingOf={b => recordingOf(b, settings, community)}
                 onAction={runAction}
                 onPlay={setPlaying}
                 busy={actionBusy}
@@ -383,7 +387,7 @@ export function AppStreamsTab({ appName, onOpenStream, onGoToSettings }: Props) 
         open={newOpen}
         appName={appName}
         onClose={() => setNewOpen(false)}
-        onCreated={() => { setNewOpen(false); refresh() }}
+        onCreated={(_, notice) => { setNewOpen(false); if (notice) flash('warn', notice); refresh() }}
       />
       {pendingDelete && (
         <ConfirmDeleteStreamsModal

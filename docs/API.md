@@ -38,12 +38,12 @@ Verified against a live **Enterprise 4.0.0-SNAPSHOT** server + the Java source (
 
 ### Server stats & ops  (`RestServiceV2`)
 - `GET /system-resources`: the umbrella firehose (CPU + JVM + system/native mem + filesystem + GPU + db query time + live counts + uptime + `license`). The dashboard polls this one, not the per-metric endpoints. Shape: appendix below.
-- `GET /system-resources/history` → `Record<HistoryKey, number[]>`: **real** (`StatsCollector` in-memory ring, sampled every `server.metrics_history_sample_period_ms`=5s, capped at `server.metrics_history_size`=60). Keys: `cpu` `mem` `disk` `heap` (0-100), `db` (ms), `live` (stream count), `netOut`/`netIn` (Mbps, physical-NIC throughput; host-only, zero in containers); arrays oldest→newest, local node only. Older servers 404 it.
+- `GET /system-resources/history` → `Record<HistoryKey, number[]>`: **real** (`StatsCollector` in-memory ring, sampled every `server.metrics_history_sample_period_ms`=5s, capped at `server.metrics_history_size`=60). Keys: `cpu` `mem` `disk` `heap` (0-100), `db` (ms), `live` (stream count), `netOut`/`netIn` (Mbps, physical-NIC throughput; host-only, zero in containers); arrays oldest→newest, local node only except `live`. `live` is the sum of the per-app samples below (DataStore active broadcasts, so cluster-wide, matching `applications-info`); it falls back to this node's ingest count while the per-app sampler is off, and is node-local on servers older than that change. Older servers 404 it.
 - `GET /applications/{name}/metrics-history` → `{ viewers: number[]; streams: number[] }`: **real** (`StatsCollector` per-app in-memory ring, sampled every `server.app_metrics_history_sample_period_ms`=15s, capped at `server.app_metrics_history_size`=2880 ≈ 12h). `viewers` = WebRTC+HLS+DASH summed over the app's broadcasts (cluster-wide via the shared DataStore; **requires `writeStatsToDatastore`**=default-on, else 0), `streams` = active broadcast count. Arrays oldest→newest; an app scope start seeds a zero, so a live app is never empty. No `health` (placeholder in UI). Older servers 404 it.
 - Per-metric subsets: `GET /cpu-status` · `/system-memory-status` · `/jvm-memory-status` · `/file-system-status` · `/system-status` · `/live-clients-size` · `/server-time`
 - `GET /gpu-status` → `GpuInfo[]`: **real** (`StatsCollector`), also embedded as `system-resources.gpuUsageInfo` (what the dashboard reads). Per device: `{ index, deviceName, gpuUtilization, memoryUtilization, encoderUtilization, decoderUtilization, memoryTotal, memoryUsed, memoryFree }`; util 0-100 ints, memory bytes, **no temperature**. `[]` on community / no NVIDIA GPU.
 - `GET /version` → `{ versionName, versionType, buildNumber }`
-- `GET /applications-info` → `{ name, liveStreamCount, vodCount, storage }[]`
+- `GET /applications-info` → `{ name, liveStreamCount, viewerCount, vodCount, storage }[]`. Both counts read the app's DataStore, so in a cluster they are **cluster-wide** (the cluster page's totals). `viewerCount` = WebRTC+HLS+DASH over broadcasting streams, needs `writeStatsToDatastore`; absent on servers older than the field.
 - **Ops** *(catalog, not in layer):* `GET /thread-dump` · `/thread-dump-json` · `/threads` · `/heap-dump` · `/liveness` · `POST /system/gc` · `GET /shutdown-proper-status` · `GET /shutdown-properly`
 
 ### Applications  (`RestServiceV2`)
@@ -82,8 +82,8 @@ Verified against a live **Enterprise 4.0.0-SNAPSHOT** server + the Java source (
 - `GET /cluster-mode-status` → `Result{success}` (`success` = in cluster mode). Safe on standalone (`success:false`).
 - `GET /cluster/node-count` → `{ number }` · `GET /cluster/nodes/{offset}/{size}` → `ClusterNode[]`; **both 500 on standalone.**
 - `DELETE /cluster/node/{id}` → `Result`. A live node re-registers within 5s; only meaningful for stale rows. *Catalog, not wired.*
-- `PUT /cluster/node/{id}/note?note=…` (note as a query param) → `Result`. Persists an admin note on the node; empty string clears it, **max 500 chars** (trimmed). Field-scoped write, so it **survives the 5s heartbeat and node restart**; node id from the path, nothing else about the node is mutable here; unknown id → `Result{success:false}` (no phantom row). *Verification + unit tests are open; see [TODO.md](dev-progress/TODO.md). Design: [features/backend-analytics.md](features/backend-analytics.md).*
-- `ClusterNode`: `{ id, ip, lastUpdateTime, memory:"usedMB/totalMB", cpu:0-100 (string|number), dbQueryAveargeTimeMs (note spelling), note (admin-set; may be null/absent), status:"alive"|"dead" }`. `cpu` parse defensively; `status` is binary (dead = no heartbeat >20s; period 5s). Client derives a finer warn tier.
+- `PUT /cluster/node/{id}/note?note=…` (note as a query param) → `Result`. Persists an admin note on the node; empty string clears it, **max 500 chars** (trimmed). Field-scoped write, so it **survives the 5s heartbeat and node restart**; node id from the path, nothing else about the node is mutable here; unknown id → `Result{success:false}` (no phantom row). *Unit tests are open; see [TODO.md](TODO.md). Design: [features/backend-analytics.md](features/backend-analytics.md).*
+- `ClusterNode`: `{ id, ip, lastUpdateTime, memory:"usedMB/totalMB", cpu:0-100 (string|number), dbQueryAveargeTimeMs (note spelling), streams, viewers, gpu, gpuModel (heartbeat load: streams ingested on the node, players it serves WebRTC+HLS+DASH without origin-to-edge links, 0-100 GPU util averaged over its GPUs + NVML model name, gpu fields null without a GPU; all null/absent from older nodes), note (admin-set; may be null/absent), status:"alive"|"dead" }`. `cpu` parse defensively; `status` is binary (dead = no heartbeat >20s; period 5s). Client derives a finer warn tier.
 
 ### Support  (`SupportRestService`, auth-exempt)
 - `POST /support/request` (body `SupportRequest`) → `Result`
@@ -95,10 +95,10 @@ Verified against a live **Enterprise 4.0.0-SNAPSHOT** server + the Java source (
 ### Broadcasts: CRUD  (`BroadcastRestService`, `@Path /v2/broadcasts`)
 - `GET /broadcasts/list/{offset}/{size}?sort_by&order_by&search&type_by` → `Broadcast[]`
 - `GET /broadcasts/{id}` → `Broadcast` (full shape: appendix below)
-- `POST /broadcasts/create?autoStart={bool}` → `Broadcast` (returns the created object, `status:"created"`). All four stream types ride this one call: `liveStream` (WebRTC), `streamSource` (pull an RTMP/RTSP/SRT/HLS URL), `ipCamera` (host + user/pass; the backend derives the authed RTSP URL via ONVIF), `playlist` (`playListItemList` of `{streamUrl, type:"VoD", seekTimeInMs, name?}` items + `playlistLoopEnabled`; `streamUrl` must be a full openable URL, the server probes `durationInMs` itself). `autoStart` (start pulling immediately) applies to `ipCamera`/`streamSource` only.
+- `POST /broadcasts/create?autoStart={bool}` → `Broadcast` (the created object, `status:"created"`), **or a `Result` (`dataId` = stream id) when `autoStart=true`**. All five stream types ride this one call: `liveStream` (WebRTC), `streamSource` (pull an RTMP/RTSP/SRT/HLS URL), `ipCamera` (host + user/pass; the backend derives the authed RTSP URL via ONVIF), `playlist` (`playListItemList` of `{streamUrl, type:"VoD", seekTimeInMs, name?}` items + `playlistLoopEnabled`; `streamUrl` must be a full openable URL, the server probes `durationInMs` itself), `NDI` (`streamUrl` = the exact source name). `autoStart` (start pulling immediately) applies to `ipCamera`/`streamSource`/`NDI` only. NDI semantics: see the NDI section below.
 - `POST /broadcasts/create-list?onDuplicate={skip|overwrite}` → `Result[]`. **Bulk create (import).** Body is a `Broadcast[]`. `onDuplicate` **omitted → 400** `Result{success:false}` listing the conflicting ids, **nothing created**; `skip` keeps existing streams; `overwrite` deletes+recreates them (a live stream is force-stopped first). Returns one `Result` per stream: `dataId` = stream id, `message` = `created`|`skipped`|`overridden`|`failed`. Reuses the single-create path per item (validation, playlist scheduling); an empty id auto-generates. Community `BroadcastRestService`, served in both editions.
 - `PUT /broadcasts/{id}` → `Result`. **A PATCH in PUT's clothing.** The body is a `BroadcastUpdate`, a clone of `Broadcast` whose fields all default to **null**, and `DataStore.updateStreamInfo` applies only the non-null ones. Send a partial body; do **not** re-POST the whole object (the opposite of AppSettings). Applied fields the panel cares about: `name`, `description`, `webRTCViewerLimit`/`hlsViewerLimit`/`dashViewerLimit` (`-1` = unlimited), `streamUrl`, `ipAddr`, `username`, `password`, `playListItemList`, `playlistLoopEnabled`, `plannedStartDate` (unix **seconds**, `0` = unscheduled), `autoStartStopEnabled`. **Ignored even if sent:** `type`, `streamId`, `date`, `mp4Enabled`, `webMEnabled` (recording overrides go through `PUT /broadcasts/{id}/recording/{bool}`), `rtmpViewerCount`, `publishType`. Three behaviours that are not obvious and each have a RISKS.md entry:
-  - **`liveStream` merges in place. Every other type routes through `RestServiceBase.updateStreamSource()`**, which validates `streamUrl` against a scheme whitelist (`http`, `https`, `rtmp`, `rtmps`, `rtsp`, `rtsps`, `udp`, `srt`; skipped for playlists and when blank), and, **if the stream is live and is not a playlist, stops it (blocking, up to 5s), applies the patch, and starts it again** whatever the field changed. "Live" here is `broadcasting` **or** `preparing` (`AntMediaApplicationAdapter.isStreaming`). `status` is force-nulled on this path and can never be written. The whitelist check is prefix-only, but it then splits the URL on `//` and indexes `[1]`, so a **bare `rtsp://`** with nothing after it throws and 500s: send a scheme *and* a host.
+  - **`liveStream` and `NDI` merge in place. `ipCamera`, `streamSource`, `VoD` and `playlist` route through `RestServiceBase.updateStreamSource()`**, which validates `streamUrl` against a scheme whitelist (`http`, `https`, `rtmp`, `rtmps`, `rtsp`, `rtsps`, `udp`, `srt`; skipped for playlists and when blank), and, **if the stream is live and is not a playlist, stops it (blocking, up to 5s), applies the patch, and starts it again** whatever the field changed. "Live" here is `broadcasting` **or** `preparing` (`AntMediaApplicationAdapter.isStreaming`). `status` is force-nulled on this path and can never be written. The whitelist check is prefix-only, but it then splits the URL on `//` and indexes `[1]`, so a **bare `rtsp://`** with nothing after it throws and 500s: send a scheme *and* a host.
   - **`ipCamera` derives `streamUrl` itself** by reconnecting over ONVIF from `ipAddr`/`username`/`password`; anything sent there is discarded. Blank credentials are back-filled from the stored row **only if at least one of the three is non-blank** (`!isAllBlank`), and the back-fill mutates the object that then gets persisted, so a blank beside a real value is harmless. Send **all three blank** and the whole block is skipped: no ONVIF reconnect, and `""` is written over the stored host and login. Bad credentials abort the update after the stop, leaving the camera down.
   - **`playListItemList` is a full replace**, and each `type:"VoD"` item's `durationInMs` is re-probed with FFmpeg (long playlists = slow saves). A changed `plannedStartDate` cancels and re-arms the vert.x timer; `0` or a past date arms nothing.
   - On Mongo the result is `getModifiedCount() == 1`, so **a PUT that changes nothing returns `success:false`**. Never send an empty or no-op patch.
@@ -113,7 +113,7 @@ Verified against a live **Enterprise 4.0.0-SNAPSHOT** server + the Java source (
 - `GET /broadcasts/{id}/broadcast-statistics` → `{ totalRTMPWatchersCount, totalHLSWatchersCount, totalWebRTCWatchersCount, totalDASHWatchersCount }` (`-1` = N/A)
 - `GET /broadcasts/total-broadcast-statistics` → same shape, server-wide
 - `GET /broadcasts/{id}/webrtc-client-stats/{offset}/{size}` → `WebRTCClientStat[]` (one row per player)
-- `GET /broadcasts/{id}/metrics-history` → `{ bitrate, viewers, speed, encoderQueueSize, droppedPackets, droppedFrames, packetLostRatio }`: all `number[]`, oldest→newest; **real** (`StatsCollector` per-stream in-memory ring, push-fed from the ~10s quality-update; capped at `server.stream_metrics_history_size`=720 ≈ 2h). `bitrate` is instantaneous bits/sec (byte-delta over the real interval); `viewers` = WebRTC+HLS+DASH (needs `writeStatsToDatastore`=default-on, else 0). Empty arrays when the stream isn't live / collecting / unsupported. Lost on restart; the durable store is parked in [TODO.md](dev-progress/TODO.md).
+- `GET /broadcasts/{id}/metrics-history` → `{ bitrate, viewers, speed, encoderQueueSize, droppedPackets, droppedFrames, packetLostRatio }`: all `number[]`, oldest→newest; **real** (`StatsCollector` per-stream in-memory ring, push-fed from the ~10s quality-update; capped at `server.stream_metrics_history_size`=720 ≈ 2h). `bitrate` is instantaneous bits/sec (byte-delta over the real interval); `viewers` = WebRTC+HLS+DASH (needs `writeStatsToDatastore`=default-on, else 0). Empty arrays when the stream isn't live / collecting / unsupported. Lost on restart; the durable store is parked in [TODO.md](TODO.md).
 - `GET /broadcasts/{id}/stream-info` → track/codec info
 - `GET /broadcasts/{id}/connection-events/{offset}/{size}` → per-stream connect/disconnect log. **Building block for Phase 15's event log.**
 - `GET /broadcasts/webrtc-send-low-level-stats` · `/webrtc-receive-low-level-stats`: *catalog, not in layer.*
@@ -134,6 +134,14 @@ Verified against a live **Enterprise 4.0.0-SNAPSHOT** server + the Java source (
 - `POST /broadcasts/{id}/ip-camera/move?valueX&valueY&valueZ&movement` (`movement` = absolute|relative|continuous; values −1.0…1.0) · `POST /broadcasts/{id}/ip-camera/stop-move`
 - `GET /broadcasts/{id}/ip-camera-error`
 - Wired: `onvif-devices` (ONVIF Discover), `move` (the embedded player's PTZ overlay, `relative` 0.1 steps). `device-profiles`, `stop-move` and `ip-camera-error` are layer-only. **Note:** the old `ip-camera/move-{left|right|up|down}` form is gone, superseded by `move?valueX…`.
+
+### NDI  (`BroadcastRestService` + `RestServiceBase`; discovery and ingest in Enterprise `NdiAdaptor`)
+- `GET /broadcasts/ndi-streams` → `string[]`, the source names the server currently sees, sorted. **Server-wide, not per app.** Empty on Community, without the NDI runtime, or with nothing on the network; never an error for those. A server older than the endpoint routes the path to `GET /broadcasts/{id}` (404, or a stream literally named `ndi-streams`).
+- Create: `POST /broadcasts/create?autoStart=true` with `{ type:"NDI", streamUrl:<source>, name? }`. `autoStart=true` is the only path that runs `addNdiSource` (sets `metaData:"NDI"`, defaults `name` to the source); without it the record is created bare and nothing starts. Answers a `Result`: `{success:true, dataId, message:""}` when started; **`{success:true, dataId, message:"NDI source is saved but it is not available or is already running. You can start it later."}`** when saved but not started (RISKS.md, NDI); `success:false` with `"NDI support is not available."` (Community), `"NDI source name is not defined."` (blank source) or `"Resource usage is high"` (resource check, runs first).
+- `POST /broadcasts/{id}/start` → `{success:false, dataId, message:"NDI source is not available or is already running."}` when the source is not announced or the stream already runs. Matching is exact on `streamUrl`.
+- `POST /broadcasts/{id}/stop` → **always `{success:false, message:""}`** (RISKS.md, NDI). The stream ends when its source goes silent (about 5s, status `finished`).
+- Status reads `created` for a few seconds after a start, then `broadcasting` with `publishType:"NDI"`. With `startStreamFetcherAutomatically` on, every discovery tick starts idle NDI streams whose source (by `name`, then `streamUrl`, then `streamUrl` minus `ndi://`) appears.
+- Wired: `ndi-streams` (create modal source picker), create, start, stop.
 
 ### Restream: RTMP/SRT forwarding  (`BroadcastRestService`)
 - `POST /broadcasts/{id}/endpoint` (body `Endpoint` = `{ endpointUrl, type:"generic" }`) → `Result.dataId` = `endpointServiceId` · `DELETE /broadcasts/{id}/endpoint?endpointServiceId`
@@ -176,7 +184,7 @@ Documented for completeness; mostly enterprise-gated. Add to `endpoints/` only w
 ---
 
 ## Does NOT exist yet
-The panel mocks these today; each is a backend task. The mock is the swap point: implement the endpoint, delete the mock, no UI change. The deferred features that build on these live in [TODO.md](dev-progress/TODO.md) V2.
+The panel mocks these today; each is a backend task. The mock is the swap point: implement the endpoint, delete the mock, no UI change. The deferred features that build on these live in [BACKLOG.md](BACKLOG.md).
 
 | Gap | Mock today | Real backend must provide |
 |---|---|---|
@@ -184,7 +192,6 @@ The panel mocks these today; each is a backend task. The mock is the swap point:
 | Settings descriptor (categories/labels/advanced) | `settings-schema.ts` const | settings-descriptor on the settings response (`getSettingsSchema()` swap seam) |
 | `GET /ssl-settings` (cert read-back) | - (write-only) | cert introspection (subject/issuer/expiry/SAN); no ACME API today |
 | User MFA / last-login / manual unblock | - | `User` model + endpoints (`…/blocked` is read-only) |
-| Cluster per-node streams/viewers/GPU | optional `RawClusterNode` fields in `mocks/cluster.ts` | grow the `ClusterNode` heartbeat to report them |
 | Per-node log proxy | - (not surfaced) | proxy to fetch node X's `/log-file` through the panel origin (fills the `LogSource` seam) |
 | Server-wide persistent event log | - | query API over connect/disconnect events (Phase 15; `connection-events` is the per-stream building block) |
 | Cluster origin/edge topology | - | which node is origin per stream + edge viewer counts (Phase 19, next priority) |
@@ -237,7 +244,7 @@ list at the top of this file.
 { licenceId: string, startDate: string, endDate: string, type: string, licenceCount: string, owner: string, status: string, hourUsed: string }
 // applications  /  applications-info
 { applications: string[] }
-[{ name: string, liveStreamCount: number, vodCount: number, storage: number }]
+[{ name: string, liveStreamCount: number, viewerCount?: number, vodCount: number, storage: number }]
 // user-list  (array of)
 { email: string, userType: "ADMIN"|"USER"|"READ_ONLY", scope: string, appNameUserType: Record<string,string>, firstName: string|null, lastName: string|null, fullName: string|null, picture: string|null }
 // server-settings  (whole-POJO re-POST invariant holds, see RISKS.md)
@@ -259,7 +266,7 @@ list at the top of this file.
 // broadcasts/{id}/webrtc-client-stats/{o}/{s} -> WebRTCClientStat[]   (was [] on capture; shape per Java/mock)
 // broadcasts/create & broadcasts/{id} & broadcasts/list[] -> Broadcast (frozen below)
 {
-  streamId: string, status: "created"|"broadcasting"|"finished"|"preparing"|..., type: "liveStream"|"ipCamera"|"streamSource"|"VoD"|"playlist",
+  streamId: string, status: "created"|"broadcasting"|"finished"|"preparing"|..., type: "liveStream"|"ipCamera"|"streamSource"|"VoD"|"playlist"|"NDI",
   playListStatus: string|null, publishType: string|null, name: string, description: string|null, publish: boolean,
   date: number, plannedStartDate: number, plannedEndDate: number, duration: number,
   endPointList: Endpoint[]|null, playListItemList: PlayListItem[]|null, publicStream: boolean, is360: boolean,

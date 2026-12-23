@@ -21,7 +21,8 @@ Maps every `src/lib/api/endpoints/*` method to its REST endpoint, whether a mock
 |---|---|---|---|---|
 | `list` | `list/{o}/{s}` | ✓ | wired | `useBroadcasts` |
 | `get` | `{id}` | ✓ | wired | `useStreamDetail` |
-| `create` | `create` (POST, `?autoStart`) | ✓ | wired | `useBroadcastActions` (all 4 types) |
+| `create` | `create` (POST, `?autoStart`) | ✓ | wired | `useBroadcastActions` (all 5 types) |
+| `ndiSources` | `ndi-streams` | ✓ | wired | `NdiSourceField` (new-stream modal, NDI source picker) |
 | `createMany` | `create-list` (POST, `?onDuplicate`) | ✓ | wired | `import-streams-modal` (bulk import) |
 | `update` | `{id}` (PUT) | ✓ | wired | `edit-stream-modal` (dirty-only patch; see API.md for the merge + restart semantics) |
 | `remove` | `{id}` (DELETE) | ✓ | wired | `useBroadcastActions` |
@@ -88,7 +89,7 @@ Maps every `src/lib/api/endpoints/*` method to its REST endpoint, whether a mock
 | `configureSsl` | `ssl-settings` (POST multipart) | ✓ | wired | `configureSsl` |
 | `licenceStatus` | `licence-status?key=` | ✓ | wired | `useLicence.recheck` (forces a check; **requires a non-blank, trimmed key**) |
 | `lastLicenceStatus` | `last-licence-status` | ✓ | wired | `useLicence` (the poll; every licence consumer reads it) |
-| `enterpriseEdition` | `enterprise-edition` | ✓ | wired | `settings-tab` (rule context), `server-tab` (licence-key gate) |
+| `enterpriseEdition` | `enterprise-edition` | ✓ | wired | `EditionProvider` (the one probe); everything else reads `useEnterprise()` |
 
 ### `users`  (auth *flow*, authenticate/initial/logout, lives in `lib/auth/api.ts`)
 | Method | Endpoint | Mock | Status | Consumer |
@@ -135,4 +136,4 @@ Documented in API.md; add a method (and mock) when a feature needs them.
 ---
 
 ## Mock-only (TODO: BACKEND)
-**None: every analytics endpoint is implemented** (`system-resources/history`, `network-status`, `applications/{name}/metrics-history`, `cluster/node/{id}/note`, per-stream `broadcasts/{id}/metrics-history`); their mocks are **kept for offline dev**. Verification + unit tests are open; see [TODO.md](dev-progress/TODO.md). Remaining backend gaps: [API.md "Does NOT exist yet"](API.md).
+**None: every analytics endpoint is implemented** (`system-resources/history`, `network-status`, `applications/{name}/metrics-history`, `cluster/node/{id}/note`, per-stream `broadcasts/{id}/metrics-history`); their mocks are **kept for offline dev**. Unit tests are open; see [TODO.md](TODO.md). Remaining backend gaps: [API.md "Does NOT exist yet"](API.md).

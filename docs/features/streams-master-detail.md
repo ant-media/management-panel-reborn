@@ -47,7 +47,13 @@ focus-into-panel apply to both.
   branch on type/status at a call site; extend the resolver. Truth table: *Start and stop* below.
 - **Recording mutates through `recordStream`** (same file), shared by the drawer section and the ⋯
   menu: the encoder guard (H.264 for MP4, VP8 for WebM) and the wording live there once. The caller
-  owns its busy flag and decides what to refresh.
+  owns its busy flag and decides what to refresh. The state reads through `recordingOf` (`types.ts`:
+  per-stream override over the app default, no WebM on Community), shared by the drawer, the menu
+  and the row.
+- **The row shows a `REC` tally beside the status badge** while an on-air stream records; the
+  tooltip names the formats. An offline stream with recording armed shows nothing in the row, only
+  in the drawer. It sits in Status, not beside LIVE, because the name cell is width-capped and a
+  second chip there truncates the name, worst in compact mode.
 
 Status is the shared 5-state health model (Healthy / Unhealthy / Preparing / Offline / Error; dot
 = liveness, ping = on air, breathing = connecting, background = severity, verdict in `health.ts`).
@@ -84,6 +90,7 @@ drawer tile), so a stream's label, icon and click cannot disagree.
 | `streamSource` | **Start** (play, green) | **Stop** (stop, red) | **Stop** (stop, red) | **Start** (play, green) |
 | `ipCamera` | **Start** (play, green) | **Stop** (stop, red) | **Stop** (stop, red) | **Start** (play, green) |
 | `playlist` | **Start** (play, green) | **Stop** (stop, red) | **Stop** (stop, red) | **Start** (play, green) |
+| `NDI` | **Start** (play, green) | **Stop** (stop, red) | **Stop** (stop, red) | **Start** (play, green) |
 | `liveStream` (publisher) | *none* | **Force Stop Ingest** (power, red) | **Force Stop Ingest** (power, red) | *none* |
 | `VoD` | *none* | *none* | *none* | *none* |
 
@@ -97,6 +104,8 @@ drawer tile), so a stream's label, icon and click cannot disagree.
 - **In the row**, *none* renders an empty slot of the button's exact width, so `⋯` keeps a constant
   x down the column. Compact mode (drawer docked) drops the button and keeps `⋯`.
 - Row action buttons are gated by the shared `busy` flag, so rapid clicks don't fan out.
+- **NDI Stop always fails on the current backend** and lands on the generic "Could not stop" toast; the
+  button stays, as in the legacy console (RISKS.md, NDI). A failed NDI Start carries the server's reason.
 
 ## Editing
 
@@ -119,6 +128,7 @@ Every type gets display name, description and the three viewer limits (WebRTC / 
 | `streamSource` | Source URL, Auto start/stop | stops + restarts if live |
 | `ipCamera` | Camera host (with ONVIF Discover), Username, Password, Auto start/stop | stops + restarts if live; ONVIF reconnect; bad credentials abort |
 | `playlist` | Items editor, Loop, Schedule (`plannedStartDate`) | none; re-arms the schedule timer |
+| `NDI` | none (the source is fixed, as in the legacy console, which has no NDI edit at all) | none, merged in place even while live |
 
 **`draft.ts` is the whole contract, pure and outside React**, so it is checkable without a renderer:
 `toDraft`/`toDraftItems` seed from a `Broadcast`, `toWire` projects a draft to the wire values for one
@@ -138,13 +148,31 @@ Four properties fall out of the diff, and each is a bug the moment someone "simp
 
 Viewer limits show blank for the wire's `-1` sentinel and never surface it; inputs are digit-coerced and
 length-capped, so `0` is the only invalid value a user can type. Playlist items round-trip `seekTimeInMs`
-and `type` through `PlaylistDraftItem` even though neither has a UI yet (V2): a save replaces the whole
+and `type` through `PlaylistDraftItem` even though neither has a UI yet (BACKLOG.md): a save replaces the whole
 list, so an offset set in the old console would otherwise be silently zeroed. Editing a row's URL keeps
 them and drops only the picked VoD's name.
+
+The playlist item editor (`playlist-items.tsx`) adds VoDs through as-you-type suggestions or a
+multi-select picker modal (search, thumbnails, pagination), and rows drag to reorder. A pick inserts
+the VoD's playable URL via `vodPlaylistUrl` (`features/vods/url-builder.ts`), with a play JWT on
+`playJwtControlEnabled` apps. URL contract: RISKS.md.
 
 **Live pulled sources restart on save.** The backend stops, patches and restarts a live `streamSource`
 or `ipCamera` whatever the field changed, and a rejected save leaves the stream down. The modal renders a
 callout, relabels Save to *Save and restart*, and says so in the error. Detail: RISKS.md.
+
+### Creating an NDI stream
+
+Mirrors the legacy console's NDI dialog. `NdiSourceField` (`fields.tsx`) loads `GET /broadcasts/ndi-streams`
+when the NDI type is picked, lists the sources with a Reload button, and takes a typed name too, which
+stands in for the legacy *Custom...* option (a source not on the network yet). The display name defaults
+to the source. NDI always posts `autoStart=true` and has no Options block: no start toggle, and no
+*Record as MP4*, which the legacy dialog never offered for NDI.
+
+A source the server cannot start yet still creates with `success:true` and a message (RISKS.md, NDI);
+`onCreated(id, notice)` hands it to the tab, which flashes it as a `warn` toast. On Community (`/enterprise-edition` answers `success:false`) the NDI segment is disabled with a
+tooltip; an unknown edition never blocks, and the server's own "NDI support is not available." still
+reaches the form.
 
 ### What create and edit share, and what they must not
 
@@ -249,6 +277,10 @@ expressing it.
   report the auth error itself. Caveats: [RISKS.md](../RISKS.md), *Playback tokens ride on the
   player URL*.
 
+VoDs play in the same modal through `useVodPlayUrl` (`features/vods/use-vod-play-url.ts`): the
+same gating and fallbacks, with the token minted for the `vodId` and the file path as the player id
+(the player detects VoD from its `streams/` prefix).
+
 ## Gotchas
 
 - **Every media URL comes from `mediaOrigin()`** (`lib/media-origin.ts`), never `window.location`
@@ -256,5 +288,5 @@ expressing it.
   iframe or `<img>` has to actually load.
 - **ESC closes the top layer only** (player, confirm or `⋯` menu before the drawer under it), via
   `useEscapeKey`; see RISKS.md.
-- **The future cross-app streams table** (TODO.md V2) should reuse this table + drawer, not fork
+- **The future cross-app streams table** (BACKLOG.md) should reuse this table + drawer, not fork
   them.

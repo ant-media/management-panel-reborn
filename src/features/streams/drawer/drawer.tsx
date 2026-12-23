@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils'
 import { errorMessage } from '@/lib/api'
 import { fmtDuration } from '@/lib/format'
 import { useEscapeKey } from '@/lib/use-escape-key'
+import { useEnterprise } from '@/contexts/edition-context'
 import { ActionMenu, type MenuItem } from '@/components/shared/action-menu'
 import { CopyChip } from '@/components/shared/copy-chip'
 import { EndpointsSection } from '../endpoints-section'
@@ -12,7 +13,7 @@ import { StreamStatus } from '../stream-status'
 import { Thumb } from '../thumb'
 import { type StreamAction } from '../stream-actions'
 import { useStreamDetail } from '../use-stream-detail'
-import { displayName, isLive, recordingOn, type Broadcast } from '../types'
+import { displayName, isLive, recordingOf, type Broadcast } from '../types'
 import { StreamActionBar } from './action-bar'
 import { Metrics, type MetricKey } from './metrics'
 import { RecordingSection } from './recording'
@@ -46,6 +47,7 @@ export function StreamDetailDrawer({
 }: Props) {
   const { broadcast, viewers, webrtcClients, viewerStatsEnabled, settings, history, error, isLoading, refresh } =
     useStreamDetail(appName, streamId)
+  const community = useEnterprise() === false
 
   const panelRef = useRef<HTMLElement>(null)
   const overlay = mode === 'overlay'
@@ -62,8 +64,7 @@ export function StreamDetailDrawer({
   }, [overlay])
 
   const live = isLive(broadcast?.status)
-  const mp4On = recordingOn(broadcast?.mp4Enabled, settings?.mp4MuxingEnabled)
-  const webmOn = recordingOn(broadcast?.webMEnabled, settings?.webMMuxingEnabled)
+  const { mp4: mp4On, webm: webmOn } = recordingOf(broadcast, settings, community)
   const endpoints = broadcast?.endPointList ?? []
   const forwarding = endpoints.filter(e => e.status === 'broadcasting').length
 

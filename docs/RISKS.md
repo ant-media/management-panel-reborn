@@ -53,6 +53,7 @@ Architectural risks, security caveats, and edge cases identified during reviews.
 **Symptom:** an empty red banner. Nothing but the icon and the close button.
 **Cause:** several backend failures answer `{"success":false,"message":"","dataId":"","errorId":0}`. Starting a playlist or a stream source whose file will not open is the reliable one: the REST layer returns the empty `Result` and the real reason only ever reaches the server log. Read a failure with `res.message ?? fallback` and the empty string wins, because `??` only guards null/undefined.
 **Same hole on the throw path:** `statusText` is always empty over HTTP/2, so an `ApiError` built from an empty body has no server text to show; `transport.ts` falls back to `Request failed (HTTP <status>)`.
+**And the opposite:** `broadcasts/create` rejects a taken or invalid stream id (and a bad source URL) with HTTP 400 and a JSON `Result` body, so `ApiError.message` is that raw JSON. `useBroadcastActions` reads the body's `message` first; the import modal parses its own.
 **Rule:** never read `res.message` (or a caught `err.message`) directly for display. Go through `resultError(res, fallback)` / `errorMessage(e, fallback)`, and write a fallback that says what failed and where to look, because when it fires the server has told the user nothing. `resultMessage(res)` returns `undefined` (not `''`) for the call sites that prefix the server's own words.
 **Backstop:** `useToast.flash` substitutes a generic message for a blank one, so a missed call site degrades to a vague banner rather than an empty one. It is a net, not a licence to skip the fallback.
 
@@ -67,8 +68,8 @@ Architectural risks, security caveats, and edge cases identified during reviews.
 
 ### Dashboard mixes real and placeholder widgets
 **Where:** `src/features/dashboard/*` + `dashboard-widgets.md`.
-**Risk:** The dashboard mixes real and placeholder data sources, so a presented number may be fabricated. The only placeholder left is the cluster page's per-node streams/viewers/GPU (mock-projected optional fields); per-app **health** renders nothing at all rather than a fake. Everything else is real: history charts, app-drilldown viewers/streams, GPU, cluster CPU/Mem, network bandwidth (host-only, reads zero in containers; see [dashboard-widgets.md](features/dashboard-widgets.md) §1). Easy to mistake one for the other, or to "fix" an empty widget against a real server when the endpoint simply doesn't exist yet.
-**Why we accept:** The whole point is a complete-looking panel ahead of the future backend endpoints (TODO.md V2); placeholders sit behind real-shaped endpoints so the swap is zero-frontend-change.
+**Risk:** The dashboard mixes real and placeholder data sources, so a presented number may be fabricated. No placeholder is left on screen: per-app **health** renders nothing at all rather than a fake. Everything else is real: history charts, app-drilldown viewers/streams, GPU, cluster CPU/Mem/GPU/streams/viewers, network bandwidth (host-only, reads zero in containers; see [dashboard-widgets.md](features/dashboard-widgets.md) §1). Easy to mistake one for the other, or to "fix" an empty widget against a real server when the endpoint simply doesn't exist yet.
+**Why we accept:** The whole point is a complete-looking panel ahead of the future backend endpoints (BACKLOG.md); placeholders sit behind real-shaped endpoints so the swap is zero-frontend-change.
 **Watch:** Before claiming a dashboard metric is live, check the real/placeholder table in `dashboard-widgets.md`. When a backend ships, delete the mock and the widget lights up with no UI change.
 **Robustness already in place:** `useDashboardData` merges `/system-resources/history` over `EMPTY_HISTORY` **per key**, and `app-row` normalises its history, so a real endpoint that returns a *subset* of the series (e.g. no `netOut`/`netIn`) degrades to an empty chart instead of crashing on `undefined.length`. Keep that contract if you touch the history hooks.
 **Minor cost:** the dashboard mounts `useCluster()` to gate the cluster card, so it polls `cluster-mode-status` + `cluster/nodes` every 5s even on a standalone server (card hidden). Cheap; revisit only if standalone dashboards show poll pressure.
@@ -110,7 +111,7 @@ Architectural risks, security caveats, and edge cases identified during reviews.
 ### Settings schema `def`s must mirror `AppSettings.java` initializers
 **Where:** `settings-schema.ts` (`def`, `parseFieldValue`; value-semantics rules are documented there) + reset buttons and import in `settings-tab.tsx`.
 **Risk:** absent/null values display `def`, and reset buttons write it. If a `def` drifts from the Java initializer, the form shows one value while a save that omits the key lands the other; no error, just a silent mismatch. Same class as the field-name risk above, but for values.
-**Watch:** copy `def`s from `AppSettings.java`, not from docs, and interpret values only through `parseFieldValue`; a local re-coercion reintroduces the display-vs-wire divergence that design killed. The V2 settings-descriptor API retires this class.
+**Watch:** copy `def`s from `AppSettings.java`, not from docs, and interpret values only through `parseFieldValue`; a local re-coercion reintroduces the display-vs-wire divergence that design killed. The settings-descriptor API (BACKLOG.md) retires this class.
 
 ### App settings save is last-write-wins
 **Where:** `settings-tab.tsx` → `saveAppSettings` (POST the whole POJO).
@@ -125,10 +126,10 @@ Architectural risks, security caveats, and edge cases identified during reviews.
 **Second consumer:** the `generatePreview` rule reads `encoderSettings` to warn "needs at least one rendition". It fires only on an `Array.isArray(…) && length === 0`; an **absent** key means we can't tell, so it stays silent rather than warn on every app. If the real GET turns out to send `encoderSettingsString`, that warning silently never fires; fix the container key and it starts working with no other change.
 
 ### `generatePreview` does nothing without a rendition, and nothing on Community
-**Where:** `settings-schema.ts`, two `FieldRule`s on `generatePreview`.
+**Where:** `settings-schema.ts`, the `FieldRule` + `enterprise: true` on `generatePreview`.
 **Backend truth:** `MuxAdaptor` only stores the flag. The sole reader is `EncoderAdaptor.initPreviewMuxing()` (Ant-Media-Enterprise), reached **only** from the `encoderSettingsList != null && !isEmpty()` branch. With no renditions the stream takes the SFU-forward branch and no `PreviewMuxer` is ever constructed, so previews are silently never written. `MuxAdaptor.isEncoderAdaptorShouldBeTried()` also returns true for `webRTCEnabled || forceDecoding`, which is why the transcoder gets *constructed* and the failure looks like nothing at all.
 **Why warning, not blocker:** the effective rendition list can come from the `Broadcast` (`encoderSettingsList`), so an app with none can still produce previews for a stream that overrides them. We cannot prove the config is broken, only that it's probably pointless.
-**Watch:** don't promote either rule to `error`. On Community the flag is inert entirely (`EncoderAdaptor` isn't in that build), which is the first rule.
+**Watch:** don't promote the rendition rule to `error`. On Community the flag is inert entirely (`EncoderAdaptor` isn't in that build), so the field is locked there (`enterprise: true`) instead of warned about.
 
 ### Server settings: a partial POST CORRUPTS, not just ignores
 **Where:** `src/features/server-settings/use-server-settings.ts` → `POST /server-settings`.
@@ -145,7 +146,7 @@ Architectural risks, security caveats, and edge cases identified during reviews.
 ### SSL is write-only and restarts the server
 **Where:** `src/features/server-settings/use-ssl.ts` → `POST /ssl-settings` (multipart).
 **Risk:** No GET: the panel can't tell which cert is active. `sslEnabled` in server settings only says a secure connector exists, so the TLS tab shows on/off, never the cert. Applying **restarts Ant Media Server** (drops streams, panel unreachable ~1 min). `type` is `valueOf()`'d server-side, so a wrong string fails with "Unknown SSL configuration type". An **empty multipart body 400s** in Jersey before the handler runs, and the domain-only types (`CUSTOM_DOMAIN`, `ANTMEDIA_SUBDOMAIN`, the AWS Marketplace path) have no files to send. A **successful apply usually never answers**: `enable_ssl.sh` ends in `service antmedia restart` while the handler waits on it, so the request dies with the JVM. `extractFQDN` takes the first FQDN-looking run (`find()`, TLD capped at 6 letters), so a sloppy domain, or a TLD over 6 letters, silently becomes another one. The antmedia.cloud subdomain is only handed out to a licensed key or a `buildForMarket` server.
-**Mitigation:** A confirm modal spells out the restart; `type` is constrained to the enum names in code; an honest "can't read back the active cert" note is shown. `server.configureSsl` always sends `type` as a form part so the body is never empty; the mock 400s an empty body to keep that honest. `configureSsl` reads a dropped connection or a 502-504 as `restarting`, not a failure. `checkDomain` accepts only a bare FQDN that `extractFQDN` reads whole (at most 11 labels, an ending of 2 to 6 letters), so a longer ending is blocked with its own message instead of being truncated (legacy let it through). The subdomain option locks with legacy's rule: no licence carrying a `licenceId` and not a marketplace build.
+**Mitigation:** A confirm modal spells out the restart; `type` is constrained to the enum names in code; an honest "can't read back the active cert" note is shown. The TLS tab follows legacy: a status row (on/off, `https://serverName:5443`, Change SSL) over the apply form, which opens by itself only while SSL is off. `server.configureSsl` always sends `type` as a form part so the body is never empty; the mock 400s an empty body to keep that honest. `configureSsl` reads a dropped connection or a 502-504 as `restarting`, not a failure. `checkDomain` accepts only a bare FQDN that `extractFQDN` reads whole (at most 11 labels, an ending of 2 to 6 letters), so a longer ending is blocked with its own message instead of being truncated (legacy let it through). The subdomain option locks with legacy's rule: no licence carrying a `licenceId` and not a marketplace build.
 **Watch:** If a `GET /ssl-settings` ever ships, wire it so the tab shows current state instead of flying blind.
 
 ### Playlist item `streamUrl` must be a full, openable URL
@@ -195,17 +196,27 @@ limit sentinel, playlist projection), so retyping the same value or adding a tra
 **Watch:** the in-memory and map stores don't have this behaviour, so a mock-only test will never catch a
 regression here. Keep the dirty check.
 
+### NDI create can succeed without starting, and NDI Stop always fails
+**Where:** `RestServiceBase.addNdiSource`; `AntMediaApplicationAdapter.stopStreaming`, which has no NDI
+branch (nor does Enterprise's `WebRTCApplication` override).
+**Risk:** `create?autoStart=true` answers `success:true` both when the source started and when it was only
+saved because the server does not see it yet; only `message` tells them apart. Stop on an NDI stream
+answers `{success:false, message:""}` every time; the stream ends only when its source goes silent.
+**Mitigation:** the new-stream modal passes a non-empty NDI create message to the tab, which flashes it as
+a `warn` toast. Stop keeps the legacy console's button and lands on the generic "Could not stop" fallback.
+The mock (`mocks/broadcasts.ts`) answers both the same way.
+**Watch:** never read a successful NDI create as "running", and never drop `message` on a success path.
+
 ### Playback tokens ride on the player URL
 **Where:** `usePlayUrl` (`features/streams/use-play-url.ts`) → the `play.html` iframe in `player-modal.tsx`.
 **Risk:** an app can gate playback three ways, and each behaves differently. `playTokenControlEnabled` mints a **one-time** token: the iframe spends it, so the modal's "Open in new tab" (which reuses the resolved URL) plays a spent token and fails. `playJwtControlEnabled` mints a JWT (reusable until it expires, 100s). `enableTimeTokenForPlay` (TOTP) cannot be minted client-side at all.
 **Mitigation:** the token is minted per playback and short-lived (legacy console parity: `now + 100s`, so the window to first frame, not a durable grant). TOTP is refused with an explicit message instead of a black player. A failed mint degrades to a bare URL so the player reports the auth error itself.
-**Watch:** the `⋯ > Play With WebRTC/HLS` items and row middle-click open **untokenized** tabs (they are synchronous, and a mint is not), so on a gated app those tabs won't play; the embedded player is the tokenized path. Fixing that properly needs a server-side mint (same V2 item as the app-JWT one above).
+**Watch:** the `⋯ > Play With WebRTC/HLS` items and row middle-click open **untokenized** tabs (they are synchronous, and a mint is not), so on a gated app those tabs won't play; the embedded player is the tokenized path. Fixing that properly needs a server-side mint (same backlog item as the app-JWT one above).
 
 ### PTZ rides on `play.html`'s player internals
 **Where:** `enablePtz` (`features/streams/ptz.ts`), called through `PlayerFrame`'s `onPlayerLoad`.
 **Risk:** the overlay exists only while the app's `play.html` exposes `window.webPlayer` (StreamApp since 2024-04) with web_player's `isIPCamera`, `restAPIPromise` and `injectPtzElements`, the API the legacy console drives. A StreamApp that drops them loses PTZ silently. Reaching into the iframe needs the same origin: true when the panel ships inside AMS, false under `pnpm dev` (play.html loads from `VITE_BACKEND`), so PTZ can't be exercised in dev or mock mode.
 **Mitigation:** a player without `injectPtzElements` is left alone, so playback never breaks. Moves go through the proxied `ipcamera(app).move`, which is why the player's own direct REST call (403 by the app IP filter) is never used.
-**Watch:** verify PTZ on a deployed build only.
 
 ### Identity does not ride the session
 **Where:** `src/contexts/auth-context.tsx` (`ams.auth.user`) + `src/lib/auth/api.ts` (`toAuthUser`).
@@ -253,11 +264,11 @@ And **static assets go through the bundler**: `import logo from '@/assets/…'` 
 **Where:** `src/features/streams/use-broadcasts.ts`: list + count + active-count.
 **Risk:** 36 req/min per open Streams tab. With N tabs open, N×36/min.
 **Why we accept:** Each endpoint serves a distinct UI concern; combining couples failure modes.
-**Watch:** If traffic profiles complain, combine into one request that returns all three, or use SSE via a future backend transport (TODO.md V2).
+**Watch:** If traffic profiles complain, combine into one request that returns all three, or use SSE via a future backend transport (BACKLOG.md).
 
 ### A cross-app "all streams" table is O(apps) per poll
 **Risk:** there is no cross-app streams endpoint, so a global table must fan out per app. At 2 endpoints per app every 8s, 50 apps is ≈12.5 req/sec for one page. This is why streams live under App › Live Streams and there is no global `/streams` page.
-**If it returns (TODO.md V2):** it needs durable per-app aggregates or one combined backend query first. Never reintroduce the per-app fan-out.
+**If it returns (BACKLOG.md):** it needs durable per-app aggregates or one combined backend query first. Never reintroduce the per-app fan-out.
 
 ## UX / accessibility
 
@@ -292,7 +303,7 @@ Deliberate product decisions. Don't re-litigate them casually; reopen them only 
   toolbars). `refresh()` stays for mutations and error-retry banners; the Cluster page's
   refresh icon doubles as its fetch spinner and stays.
 - **System-scoped user roles only** in the Users UI; the per-app `appNameUserType` matrix is
-  preserved on the wire but not editable (V2).
+  preserved on the wire but not editable (BACKLOG.md).
 - **The embedded player is an `iframe` of the app's own `play.html`**, not the
   `@antmedia/web_player` bundle (~5.5MB). The page negotiates the protocol itself; the panel only
   supplies `playOrder` and, on gated apps, a token.

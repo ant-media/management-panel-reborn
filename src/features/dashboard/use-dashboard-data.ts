@@ -32,8 +32,6 @@ export type SystemResources = {
   systemMemoryInfo?: SysMemory
   fileSystemInfo?: FileSystemInfo
   dbAverageQueryTimeMs?: number
-  localLiveStreams?: number
-  localWebRTCLiveStreams?: number
   localWebRTCViewers?: number
   localHLSViewers?: number
   localDASHViewers?: number
@@ -71,7 +69,8 @@ export type DashboardMetrics = {
   systemMem:  Capacity | null
   disk:       Capacity | null
   heap:       Capacity | null
-  live:       { streams: number; viewers: number; webrtc: number; hls: number; dash: number } | null
+  // This node's players. Live stream and cluster-wide counts come from applications-info, see the page.
+  localViewers: number | null
   gpus:       GpuView[]
   dbAvgMs:    number | null
   uptimeMs:   number | null
@@ -79,7 +78,7 @@ export type DashboardMetrics = {
 }
 
 const EMPTY_METRICS: DashboardMetrics = {
-  cpu: null, systemMem: null, disk: null, heap: null, live: null, gpus: [],
+  cpu: null, systemMem: null, disk: null, heap: null, localViewers: null, gpus: [],
   dbAvgMs: null, uptimeMs: null, instanceId: null,
 }
 
@@ -112,21 +111,19 @@ function derive(sys: SystemResources | null): DashboardMetrics {
   const sysMem = sys.systemMemoryInfo
   const fs = sys.fileSystemInfo
   const heap = sys.jvmMemoryUsage
+  const sysTotal = sysMem?.totalMemory ?? 0
+  const sysAvail = sysMem?.availableMemory ?? 0
   return {
     cpu: cpu ? {
       systemPct:  Math.max(0, cpu.systemCPULoad  ?? 0),
       processPct: Math.max(0, cpu.processCPULoad ?? 0),
     } : null,
-    systemMem: capacity(sysMem?.inUseMemory, sysMem?.totalMemory, sysMem?.freeMemory),
+    systemMem: sysAvail > 0 && sysAvail < sysTotal
+      ? capacity(sysTotal - sysAvail, sysTotal, sysAvail)
+      : capacity(sysMem?.inUseMemory, sysMem?.totalMemory, sysMem?.freeMemory),
     disk:      capacity(fs?.inUseSpace,      fs?.totalSpace,      fs?.freeSpace),
     heap:      capacity(heap?.inUseMemory,   heap?.maxMemory,     heap?.freeMemory),
-    live: {
-      streams: sys.localLiveStreams ?? 0,
-      viewers: (sys.localWebRTCViewers ?? 0) + (sys.localHLSViewers ?? 0) + (sys.localDASHViewers ?? 0),
-      webrtc:  sys.localWebRTCViewers ?? 0,
-      hls:     sys.localHLSViewers ?? 0,
-      dash:    sys.localDASHViewers ?? 0,
-    },
+    localViewers: (sys.localWebRTCViewers ?? 0) + (sys.localHLSViewers ?? 0) + (sys.localDASHViewers ?? 0),
     gpus: (sys.gpuUsageInfo ?? []).map((g, i) => ({
       index:        g.index ?? i,
       name:         g.deviceName || `GPU ${g.index ?? i}`,
